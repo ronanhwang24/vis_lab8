@@ -39,6 +39,27 @@ document.getElementById("n_clusters").addEventListener("change", function () {
   createCentroidInputs(k);
 });
 
+// Reset the plot
+document.getElementById("reset").addEventListener("click", async function () {
+  const inputs = getInputs();
+
+  await post("/your_route", {
+    action: "reset",
+    dataset: inputs.dataset,
+    n_clusters: inputs.n_clusters
+  })
+
+  resetPlot();
+
+  // also clear the visualization
+  svg.selectAll("*").remove();
+
+  // reload the base dataset view (unclustered)
+  load_and_plot(inputs.dataset + ".csv");
+
+  document.getElementById("step").textContent = 0;
+});
+
 // Load dataset plot
 function load_and_plot(filename) {
   d3.csv(`static/datasets/${filename}`, d3.autoType).then((data) => {
@@ -53,6 +74,17 @@ function load_and_plot(filename) {
     const yScale = d3.scaleLinear()
       .domain(d3.extent(data, d => d.y))
       .range([450, 50]);
+
+    const xAxis = d3.axisBottom(xScale);
+    const yAxis = d3.axisLeft(yScale);
+
+    svg.append("g")
+        .attr("transform", "translate(0, 450)")
+        .call(xAxis);
+
+    svg.append("g")
+        .attr("transform", "translate(50, 0)")
+        .call(yAxis);
 
     svg.selectAll("circle.data")
       .data(data)
@@ -85,26 +117,46 @@ function getInputs() {
 }
 
 // Run k-means from scratch using the current centroid inputs.
-function runKMeans() {
+async function runKMeans() {
   const inputs = getInputs();
   const centroids = getCentroidsFromInputs(inputs.n_clusters);
 
-  post("/your_route", {
-    action: "run",
-    dataset: inputs.dataset,
-    n_clusters: inputs.n_clusters,
-    centroids: centroids
-  }).then((res) => {
-    updatePlot(res, false);
-  });
+  const res = await post("/your_route", {
+                    action: "run",
+                    dataset: inputs.dataset,
+                    n_clusters: inputs.n_clusters,
+                    centroids: centroids
+                });
+  
+   const history = res.history;
+   for (let i = 0; i < history.length; i++) {
+        updatePlot({points: history[i].points,
+                    centroids: history[i].centroids,
+                    step: i,
+                    labels: history[i].labels
+        });
+
+        await new Promise(r => setTimeout(r, 500));
+    }
 }
 
 // Perform one iteration of k-means using the current centroids
 function stepKMeans() {
+  const inputs = getInputs();
   post("/your_route", {
     action: "step",
-    centroids: state.centroids
-  }).then((res) => updatePlot(res, true));
+    dataset: inputs.dataset,
+    n_clusters: inputs.n_clusters
+  }).then((res) => updatePlot(res));
+}
+
+function stepBack() {
+    const inputs = getInputs();
+    post("/your_route", {
+        action: "back",
+        dataset: inputs.dataset,
+        n_clusters: inputs.n_clusters
+    }).then((res) => updatePlot(res))
 }
 
 // Update plot with new points and centroids
@@ -117,10 +169,11 @@ function updatePlot(data, isStep=false) {
   state.points = points;
   state.centroids = centroids;
 
-  if (isStep) {
-    state.step += 1;
-    document.getElementById("step").textContent = state.step;
-  }
+  state.step = data.step;
+  document.getElementById("step").textContent = state.step;
+
+  svg.selectAll("circle.data").remove();
+  svg.selectAll(".axis").remove();
 
   const colorScale = d3.scaleOrdinal(d3.schemeCategory10);
 
@@ -131,6 +184,19 @@ function updatePlot(data, isStep=false) {
   const yScale = d3.scaleLinear()
     .domain(d3.extent(points, d => d.y))
     .range([450, 50]);
+
+  const xAxis = d3.axisBottom(xScale);
+  const yAxis = d3.axisLeft(yScale);
+
+  svg.append("g")
+    .attr("class", "axis")
+    .attr("transform", "translate(0, 450)")
+    .call(xAxis);
+
+  svg.append("g")
+    .attr("class", "axis")
+    .attr("transform", "translate(50, 0)")
+    .call(yAxis);
 
   // Draw points
   svg.selectAll("circle.points")
@@ -193,4 +259,12 @@ function getCentroidsFromInputs(k) {
     centroids.push({ x: x, y: y });
   }
   return centroids;
+}
+
+function resetPlot() {
+    state = {
+        points: null,
+        centroids: null,
+        step: 0
+    };
 }
